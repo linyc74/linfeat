@@ -4,8 +4,8 @@ import matplotlib.pyplot as plt
 from typing import List, Sequence, Dict, Tuple
 from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import StratifiedKFold
-from sklearn.metrics import accuracy_score, log_loss
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, log_loss
 from .basic import Parameters, config_matplotlib_font_for_language
 
 
@@ -280,15 +280,27 @@ class LogisticStepwiseFeatureSelection:
         self.y = self.df[self.outcome].values
         self.k_fold = StratifiedKFold(n_splits=self.param.cv_folds, shuffle=True, random_state=self.param.random_state)
         
-        # stepwise
+        # feature-selection path: core features first (in given order), then stepwise-selected candidates
         self.selected_features = []
-        self.results = [None] * self.param.stepwise_n_features
+        total_number = len(self.core_features) + self.param.stepwise_n_features
+        self.results = [None] * total_number  # [None, None, ..., None]
+
+        # core features are always included; evaluate the cumulative model as each one is added
+        for i, feature in enumerate(self.core_features):
+            print(f'Core feature {i + 1} of {len(self.core_features)}...')
+            self.add_core_feature(feature=feature, result_idx=i)
+
+            assert len(self.selected_features) == i + 1
+            assert self.results[i] is not None
+
+        # stepwise selection over the candidate features
         for ith_step in range(self.param.stepwise_n_features):
             print(f'Step {ith_step + 1} of {self.param.stepwise_n_features}...')
-            self.select_one_feature(ith_step=ith_step)
+            result_idx = len(self.core_features) + ith_step
+            self.select_one_feature(result_idx=result_idx)
 
-            assert len(self.selected_features) == ith_step + 1
-            assert self.results[ith_step] is not None
+            assert len(self.selected_features) == result_idx + 1
+            assert self.results[result_idx] is not None
         
         self.plot_results()
         self.write_table_of_results()
@@ -299,25 +311,34 @@ class LogisticStepwiseFeatureSelection:
         print(f'{len(self.candidate_features)} candidate features: {self.candidate_features}')
         print(f'Outcome: {self.outcome}\n')
 
-    def select_one_feature(self, ith_step: int):
+    def add_core_feature(self, feature: str, result_idx: int):
+        self.selected_features.append(feature)
+        X = self.df[self.selected_features].values  # cumulative model of all features added so far
+        self.results[result_idx] = self.run_k_fold_cv(X=X, y=self.y, C=self.param.stepwise_c)
+        self.print_result(result_idx=result_idx)
+
+    def select_one_feature(self, result_idx: int):
         best_feature = None  # of this step
         for candidate_feature in self.candidate_features:
-            X = self.df[self.core_features + self.selected_features + [candidate_feature]].values
-    
+            X = self.df[self.selected_features + [candidate_feature]].values  # selected_features already includes the core features
+
             cv_results = self.run_k_fold_cv(X=X, y=self.y, C=self.param.stepwise_c)
-    
-            if best_feature is None or cv_results['train_loss'] < self.results[ith_step]['train_loss']:
+
+            if best_feature is None or cv_results['train_loss'] < self.results[result_idx]['train_loss']:
                 best_feature = candidate_feature
-                self.results[ith_step] = cv_results
+                self.results[result_idx] = cv_results
         
         assert best_feature is not None  # now we should have found the best feature for this step
         self.selected_features.append(best_feature)
         self.candidate_features.remove(best_feature)
+        self.print_result(result_idx=result_idx)
+
+    def print_result(self, result_idx: int):
         print(f'Selected features: {self.selected_features}')
-        print(f'Train loss: {self.results[ith_step]["train_loss"]}')
-        print(f'Train accuracy: {self.results[ith_step]["train_acc"]}')
-        print(f'Test loss: {self.results[ith_step]["test_loss"]}')
-        print(f'Test accuracy: {self.results[ith_step]["test_acc"]}\n')
+        print(f'Train loss: {self.results[result_idx]["train_loss"]}')
+        print(f'Train accuracy: {self.results[result_idx]["train_acc"]}')
+        print(f'Test loss: {self.results[result_idx]["test_loss"]}')
+        print(f'Test accuracy: {self.results[result_idx]["test_acc"]}\n')
                 
     def run_k_fold_cv(self, X: np.ndarray, y: np.ndarray, C: float) -> Dict[str, float]:
         e = np.full(shape=(self.param.cv_folds,), fill_value=np.nan)  # empty array of length CV_FOLDS
@@ -413,7 +434,7 @@ class LogisticStepwiseFeatureSelection:
 
     def write_table_of_results(self):
         df = pd.DataFrame(self.results)
-        df.index = self.selected_features
+        df.index = self.selected_features  # core features first, then stepwise-selected features
         df.index.name = 'Feature'
         df = df.rename(columns={
             'train_acc': 'Train Accuracy',

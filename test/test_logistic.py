@@ -48,11 +48,13 @@ class TestLogisticStepwiseFeatureSelection(TestCase):
         parameters.outdir = self.outdir
         LogisticStepwiseFeatureSelection().main(
             df=pd.read_csv(f'{self.indir}/data.csv', index_col=0),
-            core_features=[],
-            candidate_features=[
-                'Parabacteroides_goldsteinii',
-                'Muribaculum_intestinale',
+            core_features=[
                 'Ligilactobacillus',
+                'Parabacteroides_goldsteinii',
+            ],
+            candidate_features=[
+                'Parabacteroides_goldsteinii',  # it's in core features, but can appear again
+                'Muribaculum_intestinale',
                 'Thomasclavelia',
                 'Lachnospiraceae',
                 'Faecalibaculum_rodentium',
